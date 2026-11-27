@@ -1,0 +1,21 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Build output
+/target/
+
+# IDE and local tooling
+.idea/
+*.iml
+.vscode/
+
+# Runtime output
+/logs/
+*.log
+hs_err_pid*
+
+# OS files
+.DS_Store
+Thumbs.db

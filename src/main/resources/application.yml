@@ -1,0 +1,99 @@
+spring:
+  application:
+    name: iot-platform-v2
+    version: 0.2.0-SNAPSHOT
+  profiles:
+    # 没有显式指定 profile 时使用 local，方便学习阶段直接启动。
+    default: local
+  jackson:
+    default-property-inclusion: non_null
+    time-zone: UTC
+  jpa:
+    open-in-view: false
+    hibernate:
+      # 表结构只允许 Flyway 管理。validate 只校验，不会偷偷改表。
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-migration-naming: true
+  data:
+    redis:
+      connect-timeout: 2s
+      timeout: 2s
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+iot:
+  platform:
+    display-name: IoT Platform V2
+    api-version: v2
+    instance-id: ${INSTANCE_ID:local-01}
+  security:
+    issuer: iot-platform-v2
+    audience: iot-platform-api
+    access-token-ttl: 5m
+    refresh-token-ttl: 30d
+    login-rate-limit:
+      max-attempts: 5
+      window: 15m
+
+management:
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:8081}
+  endpoints:
+    access:
+      # Boot 4 使用“默认拒绝，按需开放”的配置，比默认全部开放安全。
+      default: none
+    web:
+      base-path: /management
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      probes:
+        enabled: true
+        # 同时在业务端口提供 /livez 和 /readyz，避免只检查管理端口。
+        add-additional-paths: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redis
+    info:
+      access: read-only
+    prometheus:
+      access: read-only
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: ${spring.application.name}
+    version: ${spring.application.version}
+    description: IoT 平台 V2 模块化单体学习项目
+
+logging:
+  level:
+    root: INFO
+    com.jiangshan.iotplatform: INFO
+  pattern:
+    # traceId 由 TraceIdFilter 放进 MDC；没有 HTTP 请求时显示 none。
+    level: "%5p [traceId=%X{traceId:-none}]"
+  logback:
+    rollingpolicy:
+      max-file-size: 100MB
+      max-history: 30
+      total-size-cap: 10GB
+      clean-history-on-start: false

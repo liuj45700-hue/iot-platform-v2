@@ -1,0 +1,44 @@
+spring:
+  datasource:
+    # 没有默认值：生产漏配时必须启动失败，不能偷偷连接本地数据库。
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_MAX_POOL_SIZE:30}
+      minimum-idle: ${DB_MIN_IDLE:5}
+      # 环境变量也必须提供毫秒数，例如 3000，而不是 3s。
+      connection-timeout: ${DB_CONNECTION_TIMEOUT:3000}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:true}
+
+iot:
+  platform:
+    # 生产实例必须有唯一标识，便于日志和链路定位到具体节点。
+    instance-id: ${INSTANCE_ID}
+  security:
+    # HS256 至少需要 32 字节随机密钥的 Base64 表示；生产环境不提供回退值。
+    jwt-secret-base64: ${JWT_SECRET_BASE64}
+    demo-data-enabled: false
+
+logging:
+  file:
+    name: ${LOG_PATH:/var/log/iot-platform-v2}/iot-platform-v2.log
+  structured:
+    # Spring Boot 4 内置 ECS JSON，不需要再引入第三方日志编码器。
+    format:
+      console: ecs
+      file: ecs
+    ecs:
+      service:
+        environment: ${DEPLOY_ENV:production}
+        node-name: ${INSTANCE_ID}
+
+management:
+  server:
+    address: ${MANAGEMENT_ADDRESS:127.0.0.1}

@@ -1,0 +1,27 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/iot_platform_v2}
+    username: ${DB_USERNAME:iot_user}
+    password: ${DB_PASSWORD:iot_dev_password}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      # HikariConfig 的 connectionTimeout 是 long，单位为毫秒，不能写成 3s。
+      connection-timeout: 3000
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      database: 0
+
+iot:
+  security:
+    # 仅用于本机学习。生产配置没有默认密钥，漏配会直接启动失败。
+    jwt-secret-base64: ${JWT_SECRET_BASE64:aW90LXBsYXRmb3JtLXYyLWxvY2FsLWp3dC1zZWNyZXQtMjAyNiE=}
+    demo-data-enabled: true
+
+logging:
+  file:
+    name: ${LOG_PATH:./logs}/iot-platform-v2.log
+
+# local 中的账号密码仅供本机学习。生产环境会使用 application-prod.yml。

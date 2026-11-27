@@ -1,0 +1,248 @@
+{
+  "info": {
+    "name": "IoT Platform V2 - Round 2 Security",
+    "description": "按顺序运行。覆盖登录、JWT、Refresh Rotation、注销、401、403、登录限流和跨租户越权。演示账号仅在 local profile 自动创建。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://localhost:8080"},
+    {"key": "alphaTenantId", "value": "10000000-0000-0000-0000-000000000001"},
+    {"key": "betaTenantId", "value": "20000000-0000-0000-0000-000000000002"},
+    {"key": "accessToken", "value": ""},
+    {"key": "refreshToken", "value": ""},
+    {"key": "oldRefreshToken", "value": ""},
+    {"key": "rateLimitEmail", "value": ""}
+  ],
+  "item": [
+    {
+      "name": "01 - Admin Login (200)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Content-Type", "value": "application/json"},
+          {"key": "X-Trace-Id", "value": "postman-round2-login"}
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"admin@alpha.test\",\n  \"password\": \"Admin-Pass-2026!\"\n}"
+        },
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]},
+        "description": "成功后脚本保存 accessToken 和 refreshToken。密码只属于 local 演示数据。"
+      },
+      "event": [{
+        "listen": "test",
+        "script": {"exec": [
+          "pm.test('login returns 200', () => pm.response.to.have.status(200));",
+          "const body = pm.response.json();",
+          "pm.collectionVariables.set('accessToken', body.accessToken);",
+          "pm.collectionVariables.set('refreshToken', body.refreshToken);",
+          "pm.test('tokens returned', () => { pm.expect(body.accessToken).to.be.a('string'); pm.expect(body.refreshToken).to.be.a('string'); });"
+        ]}
+      }]
+    },
+    {
+      "name": "02 - Admin Reads Own Tenant (200)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{accessToken}}"},
+          {"key": "X-Trace-Id", "value": "postman-round2-admin"}
+        ],
+        "url": {"raw": "{{baseUrl}}/api/v2/tenants/{{alphaTenantId}}/memberships", "host": ["{{baseUrl}}"], "path": ["api", "v2", "tenants", "{{alphaTenantId}}", "memberships"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('own tenant admin access returns 200', () => pm.response.to.have.status(200));"]}}]
+    },
+    {
+      "name": "03 - Refresh Rotates Token (200)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "refresh"]}
+      },
+      "event": [{
+        "listen": "test",
+        "script": {"exec": [
+          "pm.test('refresh returns 200', () => pm.response.to.have.status(200));",
+          "const previous = pm.collectionVariables.get('refreshToken');",
+          "const body = pm.response.json();",
+          "pm.collectionVariables.set('oldRefreshToken', previous);",
+          "pm.collectionVariables.set('refreshToken', body.refreshToken);",
+          "pm.collectionVariables.set('accessToken', body.accessToken);",
+          "pm.test('refresh token rotated', () => pm.expect(body.refreshToken).not.eql(previous));"
+        ]}
+      }]
+    },
+    {
+      "name": "04 - Reuse Old Refresh Token (401 + Family Revoked)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"refreshToken\": \"{{oldRefreshToken}}\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "refresh"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": [
+        "pm.test('reuse returns 401', () => pm.response.to.have.status(401));",
+        "pm.test('reuse error code', () => pm.expect(pm.response.json().errorCode).eql('identity.refresh_token_reused'));"
+      ]}}]
+    },
+    {
+      "name": "05 - Rotated Child Is Also Revoked (401)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "refresh"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('family revocation returns 401', () => pm.response.to.have.status(401));"]}}]
+    },
+    {
+      "name": "06 - No Access Token (401)",
+      "request": {
+        "method": "GET",
+        "header": [{"key": "X-Trace-Id", "value": "postman-round2-401"}],
+        "url": {"raw": "{{baseUrl}}/api/v2/tenants/{{alphaTenantId}}/memberships", "host": ["{{baseUrl}}"], "path": ["api", "v2", "tenants", "{{alphaTenantId}}", "memberships"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": [
+        "pm.test('missing token returns 401', () => pm.response.to.have.status(401));",
+        "pm.test('stable error code', () => pm.expect(pm.response.json().errorCode).eql('security.unauthorized'));"
+      ]}}]
+    },
+    {
+      "name": "07 - Viewer Login (200)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"viewer@alpha.test\",\n  \"password\": \"Viewer-Pass-2026!\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": [
+        "pm.test('viewer login returns 200', () => pm.response.to.have.status(200));",
+        "const body = pm.response.json(); pm.collectionVariables.set('accessToken', body.accessToken); pm.collectionVariables.set('refreshToken', body.refreshToken);"
+      ]}}]
+    },
+    {
+      "name": "08 - Viewer Calls Admin Method (403)",
+      "request": {
+        "method": "GET",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": {"raw": "{{baseUrl}}/api/v2/tenants/{{alphaTenantId}}/memberships", "host": ["{{baseUrl}}"], "path": ["api", "v2", "tenants", "{{alphaTenantId}}", "memberships"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('viewer receives 403', () => pm.response.to.have.status(403));"]}}]
+    },
+    {
+      "name": "09 - Admin Login Again",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"admin@alpha.test\",\n  \"password\": \"Admin-Pass-2026!\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": [
+        "pm.test('admin login returns 200', () => pm.response.to.have.status(200));",
+        "const body = pm.response.json(); pm.collectionVariables.set('accessToken', body.accessToken); pm.collectionVariables.set('refreshToken', body.refreshToken);"
+      ]}}]
+    },
+    {
+      "name": "10 - Admin Cross-Tenant Attempt (403)",
+      "request": {
+        "method": "GET",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": {"raw": "{{baseUrl}}/api/v2/tenants/{{betaTenantId}}/memberships", "host": ["{{baseUrl}}"], "path": ["api", "v2", "tenants", "{{betaTenantId}}", "memberships"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('cross-tenant access returns 403', () => pm.response.to.have.status(403));"]}}]
+    },
+    {
+      "name": "11 - Logout (204)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/logout", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "logout"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('logout returns 204', () => pm.response.to.have.status(204));"]}}]
+    },
+    {
+      "name": "12 - Refresh After Logout (401)",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"},
+        "url": {"raw": "{{baseUrl}}/api/v2/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "refresh"]}
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('revoked refresh returns 401', () => pm.response.to.have.status(401));"]}}]
+    },
+    {
+      "name": "13 - Login Failure Rate Limit (run this folder in order)",
+      "description": "13.1 先生成唯一邮箱，前 5 次错误登录为 401，第 6 次为 429。不要从 13.2 单独开始。",
+      "item": [
+        {
+          "name": "13.1 - Invalid Login 1 (401)",
+          "event": [
+            {"listen": "prerequest", "script": {"exec": ["pm.collectionVariables.set('rateLimitEmail', `rate-limit-${Date.now()}@example.test`);"]}},
+            {"listen": "test", "script": {"exec": ["pm.test('failure 1 returns 401', () => pm.response.to.have.status(401));"]}}
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"{{rateLimitEmail}}\",\n  \"password\": \"Wrong-Pass-2026!\"\n}"},
+            "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+          }
+        },
+        {
+          "name": "13.2 - Invalid Login 2 (401)",
+          "event": [{"listen": "test", "script": {"exec": ["pm.test('failure 2 returns 401', () => pm.response.to.have.status(401));"]}}],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"{{rateLimitEmail}}\",\n  \"password\": \"Wrong-Pass-2026!\"\n}"},
+            "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+          }
+        },
+        {
+          "name": "13.3 - Invalid Login 3 (401)",
+          "event": [{"listen": "test", "script": {"exec": ["pm.test('failure 3 returns 401', () => pm.response.to.have.status(401));"]}}],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"{{rateLimitEmail}}\",\n  \"password\": \"Wrong-Pass-2026!\"\n}"},
+            "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+          }
+        },
+        {
+          "name": "13.4 - Invalid Login 4 (401)",
+          "event": [{"listen": "test", "script": {"exec": ["pm.test('failure 4 returns 401', () => pm.response.to.have.status(401));"]}}],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"{{rateLimitEmail}}\",\n  \"password\": \"Wrong-Pass-2026!\"\n}"},
+            "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+          }
+        },
+        {
+          "name": "13.5 - Invalid Login 5 (401)",
+          "event": [{"listen": "test", "script": {"exec": ["pm.test('failure 5 returns 401', () => pm.response.to.have.status(401));"]}}],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"{{rateLimitEmail}}\",\n  \"password\": \"Wrong-Pass-2026!\"\n}"},
+            "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+          }
+        },
+        {
+          "name": "13.6 - Invalid Login 6 (429)",
+          "event": [{"listen": "test", "script": {"exec": [
+            "pm.test('failure 6 returns 429', () => pm.response.to.have.status(429));",
+            "pm.test('rate-limit error code', () => pm.expect(pm.response.json().errorCode).eql('identity.login_rate_limited'));"
+          ]}}],
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {"mode": "raw", "raw": "{\n  \"tenantSlug\": \"alpha-lab\",\n  \"email\": \"{{rateLimitEmail}}\",\n  \"password\": \"Wrong-Pass-2026!\"\n}"},
+            "url": {"raw": "{{baseUrl}}/api/v2/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "v2", "auth", "login"]}
+          }
+        }
+      ]
+    }
+  ]
+}
